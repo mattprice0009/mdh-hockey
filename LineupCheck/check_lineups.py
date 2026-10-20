@@ -124,6 +124,11 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="run now without waiting for the first-game schedule window",
     )
+    parser.add_argument(
+        "--silent",
+        action="store_true",
+        help="print the lineup report without posting it to Discord",
+    )
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be greater than zero")
@@ -386,11 +391,15 @@ def parse_team_roster(
         status_capacities.append((status_id, capacity))
     warning_title = misc_data.get("illegalRosterMsgsTitle")
     warning_text = misc_data.get("illegalRosterMsgsText") or []
-    illegal_roster_warning = tuple(
-        _discord_markup(str(message)).strip()
-        for message in ([warning_title] if warning_title else []) + warning_text
-        if str(message).strip()
-        and not _is_future_period_warning(str(message))
+    is_future_period = _is_future_period_warning(str(warning_title or ""))
+    illegal_roster_warning = (
+        tuple(
+            _discord_markup(str(message)).strip()
+            for message in warning_text
+            if str(message).strip()
+        )
+        if not is_future_period
+        else ()
     )
     return TeamRoster(
         team_id,
@@ -644,7 +653,10 @@ def format_report(
         owner_tag = format_owner(FANTRAX_TEAM_MAP[team_id])
         lines.append(f"\n{owner_tag} ({team_name}):")
         if warning:
-            lines.extend(f"  ILLEGAL LINEUP: {message}" for message in warning.illegal_roster_warning)
+            lines.extend(
+                f"  ILLEGAL LINEUP: {message}"
+                for message in warning.illegal_roster_warning
+            )
         if issue:
             for player, position in issue.additions:
                 status = STATUS_NAMES.get(player.status_id, f"status {player.status_id}")
@@ -717,14 +729,16 @@ def main(argv: Iterable[str] | None = None) -> int:
             illegal_rosters,
             include_first_game_notice=not args.force,
         )
-        _post_report(report)
-        state = _load_run_state()
-        state["last_run_date"] = datetime.now(
-            ZoneInfo(args.timezone)
-        ).date().isoformat()
-        _save_run_state(state)
-        posted_at = datetime.now(ZoneInfo(args.timezone))
-        print(f"{posted_at:%Y-%m-%d} Lineup report posted to Discord.")
+        scoring_period = datetime.now(ZoneInfo(args.timezone)).date()
+        if args.silent:
+            print(report)
+            print(f"{scoring_period} Lineup report not posted (--silent).")
+        else:
+            _post_report(report)
+            state = _load_run_state()
+            state["last_run_date"] = scoring_period.isoformat()
+            _save_run_state(state)
+            print(f"{scoring_period} Lineup report posted to Discord.")
     except (LineupCheckError, requests.RequestException) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

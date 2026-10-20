@@ -51,6 +51,13 @@ Run it from the repository root with the project virtual environment:
 ./mdh.venv/bin/python LineupCheck/check_lineups.py --force
 ```
 
+Preview the report without posting it to Discord or marking the scoring period
+as posted:
+
+```bash
+./mdh.venv/bin/python LineupCheck/check_lineups.py --force --silent
+```
+
 The default lineup timezone is `America/New_York`. Override it when needed:
 
 ```bash
