@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from html.parser import HTMLParser
 import json
 import re
 import sys
@@ -394,7 +395,7 @@ def parse_team_roster(
     is_future_period = _is_future_period_warning(str(warning_title or ""))
     illegal_roster_warning = (
         tuple(
-            _discord_markup(str(message)).strip()
+            _warning_text(str(message))
             for message in warning_text
             if str(message).strip()
         )
@@ -415,10 +416,23 @@ def _is_future_period_warning(message: str) -> bool:
     return re.search(r"\bfuture lineup period\b", message, re.IGNORECASE) is not None
 
 
-def _discord_markup(message: str) -> str:
-    """Convert Fantrax HTML emphasis to Discord Markdown."""
-    message = re.sub(r"</?\s*(?:b|strong)\s*>", "**", message, flags=re.IGNORECASE)
-    return message
+class _WarningTextParser(HTMLParser):
+    """Keep warning text while dropping Fantrax's presentation markup."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def _warning_text(message: str) -> str:
+    """Convert a Fantrax warning fragment to readable plain text."""
+    parser = _WarningTextParser()
+    parser.feed(message)
+    parser.close()
+    return re.sub(r"\s+", " ", "".join(parser.parts)).strip()
 
 
 def _slot_order(player: Player, slots: tuple[Slot, ...]) -> list[Slot]:
