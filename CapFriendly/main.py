@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from helpers import (_replace_special_chars, _acquire_azure_token)
 from helpers import (
-  _K, CACHE_DIR, CAPFRIENDLY_GRAPH_URL_ROOT, FANTRAX_EXPORT_FP, FANTRAX_LEAGUE_URL, FANTRAX_EXPORT_URL, FANTRAX_CAP_HITS_URL,
+  _K, CACHE_DIR, CAPFRIENDLY_GRAPH_URL_ROOT, FANTRAX_EXPORT_FP, FANTRAX_LEAGUE_URL, FANTRAX_EXPORT_URL, FANTRAX_LEAGUE_ID,
   FANTRAX_LOGIN_COOKIE, INPUTS_DIR, NHL_API_BASE_URL, NHL_API_SEARCH_URL, FANTRAX_TEAM_MAP, FANTRAX_DRAFT_PICKS_URL
 )
 
@@ -260,41 +260,94 @@ def get_contract_data():
   return contract_data
 
 def get_caphit_data():
-  headers = { 'Cookie': FANTRAX_LOGIN_COOKIE}
-  response_text = requests.get(FANTRAX_CAP_HITS_URL, headers=headers).text
+  headers = {
+    'Cookie': FANTRAX_LOGIN_COOKIE,
+    'Accept': 'application/json',
+    'Content-Type': 'application/json',
+  }
+  api_url = 'https://www.fantrax.com/fxpa/req'
+  request_context = {
+    'uiv': 3,
+    'refUrl': f'https://www.fantrax.com/fantasy/league/{FANTRAX_LEAGUE_ID}/team/roster',
+    'dt': 0,
+    'at': 0,
+    'tz': 'Etc/UTC',
+  }
 
-  soup = BeautifulSoup(response_text, 'html.parser')
-  caphit_data = soup.find('table', {'id': 'tblPenalties'})
-  hit_data = [] # Output array
-  for tr in caphit_data.find_all('tr')[1:]: # skip the header row
-    tds = tr.find_all('td')
+  def request_fantrax(method, data):
+    payload = {
+      **request_context,
+      'msgs': [{'method': method, 'data': data}],
+    }
+    response = requests.post(
+      api_url,
+      params={'leagueId': FANTRAX_LEAGUE_ID},
+      headers=headers,
+      json=payload,
+      timeout=30,
+    )
+    response.raise_for_status()
+    responses = response.json().get('responses')
+    if not isinstance(responses, list) or len(responses) != 1:
+      raise RuntimeError(f'Fantrax returned an unexpected response for {method}')
+    result = responses[0]
+    if result.get('errors'):
+      raise RuntimeError(f'Fantrax API error for {method}: {result["errors"]}')
+    return result.get('data') or {}
 
-    team_id = FANTRAX_TEAM_MAP[tr['teamid']]
-    num_years = 0 if tds[2].text == "" else int(tds[2].text) - curr_year + 1
-    note = tds[5].text.lower()
+  teams = request_fantrax('getFantasyTeams', {}).get('fantasyTeams')
+  if not isinstance(teams, list):
+    raise RuntimeError('Fantrax did not return the league teams')
 
-    # Skip penalties that are just streamer drops
-    if num_years == 0 and "penalty is 0%" in note:
-      continue
+  hit_data = []
+  for team in teams:
+    team_id = FANTRAX_TEAM_MAP.get(team.get('id'))
+    if team_id is None:
+      raise RuntimeError(f'Fantrax returned an unmapped team: {team.get("id")}')
 
-    hit_val = int(tds[3].text.replace(",", ""))
-
-    if num_years == 0 and hit_val == 0:
-      print("ERROR: Hits need updating")
-
-    player = tds[4].find("a").text if tds[4].find("a") else tds[5].text
-    if "retain" in note or "retention" in note or "trade" in note:
-      hit_type = "Retention"
+    roster_data = request_fantrax(
+      'getTeamRosterInfo',
+      {'leagueId': FANTRAX_LEAGUE_ID, 'teamId': team['id']},
+    )
+    penalty_data = roster_data.get('capHitPenaltyData')
+    if penalty_data is None:
+      # Fantrax omits the section entirely for teams with no cap penalties.
+      penalty_rows = []
     else:
-      hit_type = "Buyout"
+      penalty_rows = penalty_data.get('tableData')
+    if not isinstance(penalty_rows, list):
+      raise RuntimeError(
+        f'Fantrax did not return cap hit penalties for {team.get("shortName", team["id"])}'
+      )
 
-    row = [player, "", team_id, "", "", "", hit_type]
-    for n in range(8):
-      if n < num_years:
-        row.append(hit_val)
-      else:
-        row.append("")
-    hit_data.append(row)
+    for penalty in penalty_rows:
+      note = (penalty.get('description') or '').strip()
+      note_lower = note.lower()
+      end_year = int(penalty['endingSeasonYear'])
+      num_years = end_year - curr_year + 1
+
+      # Skip penalties that are just streamer drops.
+      if num_years <= 0 and 'penalty is 0%' in note_lower:
+        continue
+
+      hit_digits = re.sub(r'\D', '', penalty.get('salaryAmount', ''))
+      if not hit_digits:
+        raise ValueError(f'Invalid Fantrax penalty amount: {penalty.get("salaryAmount")!r}')
+      hit_val = int(hit_digits)
+
+      if num_years <= 0 and hit_val == 0:
+        print('ERROR: Hits need updating')
+
+      scorer = penalty.get('scorer') or {}
+      player = scorer.get('name') or note
+      hit_type = 'Retention' if any(
+        word in note_lower for word in ('retain', 'retention', 'trade')
+      ) else 'Buyout'
+
+      row = [player, '', team_id, '', '', '', hit_type]
+      for year in range(8):
+        row.append(hit_val if year < num_years else '')
+      hit_data.append(row)
 
   return hit_data
 
