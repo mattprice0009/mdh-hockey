@@ -26,6 +26,16 @@ IMPORT_TO_DISTRIBUTION = {
     "bs4": "beautifulsoup4",
     "dateutil": "python-dateutil",
 }
+IMPORT_DEPENDENCIES = {
+    # notify_owner_email uses the shared Gmail API emailer, and importing
+    # oth_shared.shared also imports its database and HTTP dependencies.
+    "oth_shared": {
+        "google-api-python-client",
+        "google-auth",
+        "google-auth-oauthlib",
+        "PyMySQL",
+    },
+}
 
 def normalize_distribution(name: str) -> str:
     """Return the normalized form used to compare distribution names."""
@@ -72,12 +82,18 @@ def used_distributions() -> set[str]:
     local_modules = local_module_names(sources)
     standard_library = set(sys.stdlib_module_names) | {"__future__"}
     external_imports = imported_modules(sources) - local_modules - standard_library
-    return {
+    distributions = {
         normalize_distribution(
             IMPORT_TO_DISTRIBUTION.get(imported, imported.replace("_", "-"))
         )
         for imported in external_imports
     }
+    distributions.update(
+        normalize_distribution(dependency)
+        for imported in external_imports
+        for dependency in IMPORT_DEPENDENCIES.get(imported, ())
+    )
+    return distributions
 
 def requirement_name(requirement: str) -> str:
     """Extract a distribution name from a requirements line."""
