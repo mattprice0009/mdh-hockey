@@ -4,6 +4,5 @@ google-auth
 google-auth-oauthlib
 msal>=1.39.0
 oth-shared
-PyMySQL==1.1.2
 python-dateutil>=2.9.0.post0
 requests>=2.34.2
