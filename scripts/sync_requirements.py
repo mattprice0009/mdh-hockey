@@ -27,13 +27,11 @@ IMPORT_TO_DISTRIBUTION = {
     "dateutil": "python-dateutil",
 }
 IMPORT_DEPENDENCIES = {
-    # notify_owner_email uses the shared Gmail API emailer, and importing
-    # oth_shared.shared also imports its database and HTTP dependencies.
+    # notify_owner_email uses the shared Gmail API emailer.
     "oth_shared": {
         "google-api-python-client",
         "google-auth",
         "google-auth-oauthlib",
-        "PyMySQL",
     },
 }
 

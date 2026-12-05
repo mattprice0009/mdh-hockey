@@ -11,7 +11,7 @@ _SHARED_PROJECT_ROOT = _PROJECT_ROOT.parent
 if str(_SHARED_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_SHARED_PROJECT_ROOT))
 
-from oth_shared.shared import notify_owner_email
+from oth_shared.notify_owner import notify_owner_email
 
 def main() -> int:
     command = [sys.executable, str(_PROJECT_ROOT / "CapFriendly" / "main.py")]
